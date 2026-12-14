@@ -6,6 +6,9 @@
     <Nullable>enable</Nullable>
     <LangVersion>15</LangVersion>
     <IsPackable>false</IsPackable>
+    <!-- 显式声明可执行：不依赖 Microsoft.NET.Test.Sdk 注入 OutputType，
+         避免多目标并行构建时 apphost 生成与复制目标顺序不定（MSB3030） -->
+    <OutputType>Exe</OutputType>
   </PropertyGroup>
 
   <ItemGroup>

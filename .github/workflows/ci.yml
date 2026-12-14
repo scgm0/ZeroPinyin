@@ -17,7 +17,8 @@ jobs:
         with:
           dotnet-version: 11.0.x
       - name: 构建
-        run: dotnet build ZeroPinyin.Tests/ZeroPinyin.Tests.csproj -c Release
+        # 多目标（net10.0;net11.0）并行构建时偶发 MSB3030（apphost 尚未生成就被复制），串行构建规避
+        run: dotnet build ZeroPinyin.Tests/ZeroPinyin.Tests.csproj -c Release -m:1
       - name: 运行测试（net10.0）
         run: |
           ./ZeroPinyin.Tests/bin/Release/net10.0/ZeroPinyin.Tests 2>&1 | tee test-output-net10.txt
