@@ -1,6 +1,9 @@
 namespace ZeroPinyin;
 
-/// <summary>拼音匹配的模糊配置（声母/韵母模糊音、汉字精确匹配开关）。</summary>
+/// <summary>
+/// 模糊配置（声母/韵母模糊音、汉字精确匹配开关）。
+/// 可通过 <see cref="PinyinConfig.Fuzzy"/> 组合进匹配配置，也可直接传给 <see cref="PinyinMatcher(HanziPinyinMap, FuzzyConfig)"/>。
+/// </summary>
 public sealed class FuzzyConfig {
 	/// <summary>是否启用声母模糊音（如 zh/z、sh/s、n/l、f/h 等）。默认开启。</summary>
 	public bool EnableFuzzyInitials { get; init; } = true;

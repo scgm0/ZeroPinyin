@@ -65,18 +65,27 @@ public class EdgeCaseTests {
 
 	[Fact]
 	public void CustomData_ShouldAcceptUeAndUmlautSpellings() {
-		// 规范写法 xue 与 xüe / xve 三种数据写法等价，v 与 u 查询写法互通；l 后的 ü 仍为 v
-		var canonical = new PinyinMatcher(new HanziPinyinMap("U+5B66: xue\nU+7389: yu\nU+7565: lüè"));
+		// 显式 ü 只在 n/l 后是规范写法；j/q/x/y 后写作 u，xüe/xve 都不等同 xue
+		var canonical = new PinyinMatcher(new HanziPinyinMap("U+5B66: xue\nU+7389: yu\nU+7565: lüè\nU+8650: nüè"));
 		Assert.True(canonical.Contains("学", "xue"));
-		Assert.True(canonical.Contains("学", "xve"));
-		Assert.True(canonical.Contains("学", "xüe"));
-		Assert.True(canonical.Contains("玉", "yv"));
+		Assert.False(canonical.Contains("学", "xüe"));
+		Assert.False(canonical.Contains("学", "xve"));
+		Assert.False(canonical.Contains("玉", "yü"));
+		Assert.False(canonical.Contains("玉", "yv"));
 		Assert.True(canonical.Contains("略", "lve"));
+		Assert.True(canonical.Contains("略", "lüe"));
 		Assert.False(canonical.Contains("略", "lue"));
 
+		// 数据里的显式 ü 写作 v（xüe → xve），需宽松档才归一为 xue/ju
 		var umlaut = new PinyinMatcher(new HanziPinyinMap("U+5B66: xüe\nU+5C45: jv"));
-		Assert.True(umlaut.Contains("学", "xue"));
-		Assert.True(umlaut.Contains("居", "ju"));
+		Assert.False(umlaut.Contains("学", "xue"));
+		Assert.True(umlaut.Contains("学", "xve"));
+		Assert.False(umlaut.Contains("居", "ju"));
+		Assert.True(umlaut.Contains("居", "jv"));
+
+		var vLenient = new PinyinMatcher("U+5B66: xüe\nU+5C45: jv", new PinyinConfig { Spelling = SpellingConfig.Lenient });
+		Assert.True(vLenient.Contains("学", "xue"));
+		Assert.True(vLenient.Contains("居", "ju"));
 	}
 
 	[Fact]

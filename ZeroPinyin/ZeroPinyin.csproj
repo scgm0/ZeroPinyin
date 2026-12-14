@@ -26,6 +26,7 @@
 
     <ItemGroup>
         <EmbeddedResource Include="../Resource/pinyin.txt" />
+        <InternalsVisibleTo Include="ZeroPinyin.Tests" />
     </ItemGroup>
     
     <ItemGroup>

@@ -10,17 +10,23 @@ namespace ZeroPinyin;
 public sealed class PinyinMatcher {
 	private readonly HanziPinyinMap _map;
 	private readonly PinyinPrefixData _prefixData;
-	private readonly FuzzyConfig _config;
+	private readonly PinyinConfig _config;
 
 	private readonly ConcurrentDictionary<string, PinyinQuery> _cache = new(StringComparer.Ordinal);
 	private readonly ConcurrentDictionary<string, PinyinQuery>.AlternateLookup<ReadOnlySpan<char>> _cacheLookup;
 
-	private readonly string?[] _fifoKeys = new string?[1024];
-	private int _fifoIndex;
+	// 环形 FIFO 缓存：条数上限 1024，另设总字节预算（长查询的转移矩阵可达数百 KB，只按条数限制会放大到数百 MB）
+	private const int MaxCacheEntries = 1024;
+	private const int FifoMask = MaxCacheEntries - 1;
+	private const long CacheBudgetBytes = 64L << 20;
+	private readonly string?[] _fifoKeys = new string?[MaxCacheEntries];
+	private int _fifoHead;
+	private int _fifoCount;
+	private long _cachedBytes;
 	private readonly Lock _lock = new();
 
-	private string? _lastSearchString;
-	private PinyinQuery? _lastSearchQuery;
+	// 单字段：引用读取原子，避免双字段在弱内存序下错配（新串 + 旧查询）
+	private PinyinQuery? _lastQuery;
 
 	[ThreadStatic]
 	static private (PinyinMatcher m, string s, PinyinQuery q) _tLast;
@@ -29,21 +35,51 @@ public sealed class PinyinMatcher {
 	public static PinyinMatcher Default { get; } = new(HanziPinyinMap.Default);
 
 	/// <summary>
-	/// 创建匹配器。
+	/// 使用拼音数据文本创建匹配器（映射表按同一配置构建，数据与查询的拼写归一保持一致）。
+	/// </summary>
+	/// <param name="pinyinData">拼音数据文本（格式见 <see cref="HanziPinyinMap"/>）。</param>
+	/// <param name="config">匹配配置，为 null 时使用 <see cref="PinyinConfig.Default"/>。</param>
+	public PinyinMatcher(ReadOnlySpan<char> pinyinData, PinyinConfig? config = null)
+		: this(new HanziPinyinMap(pinyinData, (config ?? PinyinConfig.Default).Spelling), config ?? PinyinConfig.Default) { }
+
+	/// <summary>
+	/// 使用映射表与模糊音配置创建匹配器（ü 拼写归一取 <see cref="SpellingConfig.Default"/>）。
+	/// 需要同时指定 ü 拼写归一时请改用 <see cref="PinyinMatcher(HanziPinyinMap, PinyinConfig?)"/>。
 	/// </summary>
 	/// <param name="map">汉字拼音映射表。</param>
-	/// <param name="fuzzy">模糊配置，为 null 时使用 <see cref="FuzzyConfig.Default"/>。</param>
-	public PinyinMatcher(HanziPinyinMap map, FuzzyConfig? fuzzy = null) {
+	/// <param name="fuzzy">模糊音配置。</param>
+	public PinyinMatcher(HanziPinyinMap map, FuzzyConfig fuzzy)
+		: this(map, ToPinyinConfig(fuzzy)) { }
+
+	/// <summary>
+	/// 使用映射表创建匹配器（<paramref name="config"/> 为 null 时使用 <see cref="PinyinConfig.Default"/>）。
+	/// 注意：映射表构建时的 <see cref="HanziPinyinMap.Spelling"/> 决定数据侧写法归一，
+	/// 应与配置的 <see cref="PinyinConfig.Spelling"/> 一致，否则数据侧与查询侧的写法可能对不上。
+	/// </summary>
+	/// <param name="map">汉字拼音映射表。</param>
+	/// <param name="config">匹配配置（模糊音与 ü 拼写归一），为 null 时使用 <see cref="PinyinConfig.Default"/>。</param>
+	[OverloadResolutionPriority(1)] // 让 (map, null) 解析到本重载
+	public PinyinMatcher(HanziPinyinMap map, PinyinConfig? config = null) {
+		config ??= PinyinConfig.Default;
 		_map = map;
-		_config = fuzzy ?? FuzzyConfig.Default;
-		_prefixData = PrefixMapBuilder.Build(map, _config);
+		_config = config;
+		_prefixData = PrefixMapBuilder.Build(map, config.Fuzzy);
 		_cacheLookup = _cache.GetAlternateLookup<ReadOnlySpan<char>>();
+	}
+
+	private static PinyinConfig ToPinyinConfig(FuzzyConfig fuzzy) {
+		ArgumentNullException.ThrowIfNull(fuzzy);
+		return new PinyinConfig { Fuzzy = fuzzy };
 	}
 
 	/// <summary>
 	/// 编译搜索串为查询对象（结果缓存，相同搜索串返回同一实例）。
-	/// 搜索串支持声调符号（如 "yángmáo"）与 ü（如 "lü"），自动规范化；
-	/// j/q/x/y 后的 ü 写作 u，故 v 写法视同 u（如 "xve" = "xue"、"yv" = "yu"）。
+	/// 搜索串支持声调符号（如 "yángmáo"）与 ü（如 "lü"），自动规范化：声调转为尾部数字，显式 ü 写作 v。
+	/// 《汉语拼音方案》规定 ü 只出现在 n/l 后（nü、lüe），j/q/x/y 后写作 u、零声母写作 yu；
+	/// 因此 j/q/x/y 后写 v（"xve"）或写 ü（"xüe"）都不等于规范写法 "xue"，
+	/// 是否接受由 <see cref="SpellingConfig.AcceptVForUmlautAfterJqxy"/> 决定（默认关闭，
+	/// <see cref="SpellingConfig.Lenient"/> 开启后 "xve"/"xüe" = "xue"）；l/n 后的 ue 写法默认不等同 üe，
+	/// 需开启 <see cref="SpellingConfig.AcceptUeForUmlautAfterLn"/> 才接受（"lue" = "lve"、"nue" = "nve"）。
 	/// </summary>
 	/// <param name="search">拼音搜索串。</param>
 	/// <returns>编译后的查询。</returns>
@@ -107,9 +143,13 @@ public sealed class PinyinMatcher {
 
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
 	private PinyinQuery GetOrCompileSpan(ReadOnlySpan<char> search) {
-		var last = _lastSearchString;
-		if (last is not null && search.SequenceEqual(last) && _lastSearchQuery is not null) {
-			return _lastSearchQuery;
+		if (search.Length > PinyinQuery.MaxSearchLength) {
+			throw new ArgumentException($"搜索字符串过长（最多 {PinyinQuery.MaxSearchLength} 个字符）", nameof(search));
+		}
+
+		var last = _lastQuery;
+		if (last is not null && search.SequenceEqual(last.SearchText)) {
+			return last;
 		}
 
 		var t = _tLast;
@@ -117,7 +157,7 @@ public sealed class PinyinMatcher {
 			return t.q;
 		}
 
-		if (NeedsNormalization(search)) {
+		if (PinyinParser.NeedsNormalization(search)) {
 			Span<char> buf = stackalloc char[64];
 			var normLen = PinyinParser.RemoveToneMarks(search, buf);
 			return GetOrCompileSlow(buf[..normLen]);
@@ -139,35 +179,34 @@ public sealed class PinyinMatcher {
 				return SetLast(existing);
 			}
 
-			var oldest = _fifoKeys[_fifoIndex];
-			if (oldest is not null) {
-				_cache.TryRemove(oldest, out _);
+			var needed = q.EstimatedBytes;
+			while (_fifoCount > 0 && (_fifoCount >= MaxCacheEntries || _cachedBytes + needed > CacheBudgetBytes)) {
+				var oldest = _fifoKeys[_fifoHead];
+				_fifoKeys[_fifoHead] = null;
+				_fifoHead = _fifoHead + 1 & FifoMask;
+				if (oldest is not null && _cache.TryRemove(oldest, out var evicted)) {
+					_cachedBytes -= evicted.EstimatedBytes;
+				}
+
+				_fifoCount--;
 			}
 
-			_cache.TryAdd(q.SearchText, q);
-			_fifoKeys[_fifoIndex] = q.SearchText;
-			_fifoIndex = _fifoIndex + 1 & 1023;
+			if (_cache.TryAdd(q.SearchText, q)) {
+				_cachedBytes += needed;
+				_fifoKeys[_fifoHead + _fifoCount & FifoMask] = q.SearchText;
+				_fifoCount++;
+			}
 		}
 
 		return SetLast(q);
 	}
 
-	[MethodImpl(MethodImplOptions.AggressiveInlining)]
-	static private bool NeedsNormalization(ReadOnlySpan<char> search) {
-		foreach (var c in search) {
-			// 外层范围短路：先付一次比较，避免 ASCII 字符进入 IsNormalizableChar 的比较链
-			if (c is >= '\u00C0' and <= '\u1EFF' && PinyinParser.IsNormalizableChar(c)) {
-				return true;
-			}
-		}
-
-		return false;
-	}
+	/// <summary>当前缓存的查询对象数（测试用）。</summary>
+	internal int CachedEntryCount => _cache.Count;
 
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
 	private PinyinQuery SetLast(PinyinQuery q) {
-		_lastSearchString = q.SearchText;
-		_lastSearchQuery = q;
+		_lastQuery = q;
 		_tLast = (this, q.SearchText, q);
 		return q;
 	}

@@ -17,6 +17,10 @@ public class NormalizationTests {
 	[InlineData("ế", "ê2")]       // ê 的带调形式（诶/誒）
 	[InlineData("ề", "ê4")]
 	[InlineData("ê\u0304", "ê1")]  // ê + 组合长音符
+	// 大写带调形式与流式大小写不敏感一致
+	[InlineData("YÁNG", "YaNG2")] // ASCII 大写不在归一范围，由查询编译统一小写化
+	[InlineData("LÜÈ", "Lve4")]
+	[InlineData("NǙ", "Nv3")]
 	public void RemoveToneMarks_ShouldNormalize(string input, string expected) {
 		Span<char> buf = stackalloc char[64];
 		var len = PinyinParser.RemoveToneMarks(input, buf);
@@ -34,14 +38,37 @@ public class NormalizationTests {
 	[InlineData("绿色", "lvsè")]
 	[InlineData("女", "nǚ")]
 	[InlineData("女", "nv")]
-	// j/q/x/y 后的 ü 写作 u，v 与 ü 写法均应归一
+	// j/q/x/y 后的 ü 按《方案》写作 u（该位置写 ü 或 v 都不是合法拼写，见 SpellingConfigTests）
 	[InlineData("学", "xue")]
-	[InlineData("学", "xve")]
-	[InlineData("学", "xüe")]
-	[InlineData("玉", "yv")]
-	[InlineData("群", "qvn")]
+	[InlineData("学", "XUE")]     // 拼音串大小写不敏感
+	[InlineData("羊毛", "YÁNGMÁO")] // 大写带调：归一为 v 写法后再小写
+	[InlineData("玉", "yu")]
+	[InlineData("居", "ju")]
+	[InlineData("群", "qun")]
+	[InlineData("宣", "xuan")]
+	// l/n 后的 üe 数据写作 ve（lue/nue 写法需开启 AcceptUeForUmlautAfterLn，见 SpellingConfigTests）
+	[InlineData("略", "lüe")]
+	[InlineData("略", "lve")]
+	[InlineData("虐", "nüe")]
+	[InlineData("虐", "nve")]
 	public void Contains_ShouldNormalizeUnicodeInput(string text, string search) {
 		Assert.True(_matcher.Contains(text, search));
+	}
+
+	[Theory]
+	[InlineData("路", "lü")]
+	[InlineData("路", "lǜ")]
+	[InlineData("禄", "lü4")]
+	[InlineData("路", "lue")] // lue 默认不是 lüe（需开启 AcceptUeForUmlautAfterLn）
+	[InlineData("路", "lve")] // lve 是 lüe 的键盘写法，不是 lu
+	[InlineData("女", "nu")]  // nu 不是 nü
+	[InlineData("女", "nue")] // nue 默认不是 nüe
+	[InlineData("略", "lue")] // 严格模式下 ue 不与 üe 等价
+	[InlineData("略", "lu")]  // üe 音节不接受 lu 前缀
+	[InlineData("虐", "nu")]
+	[InlineData("虐", "nue")]
+	public void Contains_ShouldNotConfuseLuWithLü(string text, string search) {
+		Assert.False(_matcher.Contains(text, search));
 	}
 
 	[Theory]
@@ -53,22 +80,20 @@ public class NormalizationTests {
 	}
 
 	[Theory]
-	[InlineData("路", "lü")]
-	[InlineData("路", "lǜ")]
-	[InlineData("禄", "lü4")]
-	[InlineData("路", "lue")] // l 后的 üe 仍写作 ve，lue 不等于 lüe
-	[InlineData("女", "nu")] // nu 不是 nü
-	public void Contains_ShouldNotConfuseLuWithLü(string text, string search) {
-		Assert.False(_matcher.Contains(text, search));
-	}
-
-	[Theory]
-	[InlineData("jve4", "jue4")]  // 输入法 v 写法的数据归一为 u
-	[InlineData("qvn2", "qun2")]
-	[InlineData("yv4", "yu4")]
+	[InlineData("xüe2", "xve2")]  // 显式 ü 只写作 v；j/q/x 后规范写法是 xue
+	[InlineData("jü", "jv")]
+	[InlineData("yv4", "yv4")]    // 字面 v 默认不代替省略两点后的 u
+	[InlineData("jve4", "jve4")]
 	[InlineData("xue2", "xue2")]  // 规范写法保持不变
 	[InlineData("lve4", "lve4")]  // l 后的 ü 仍写作 v
-	public void Parse_ShouldNormalizeUmlautAfterJqxy(string input, string expected) {
+	[InlineData("lue4", "lue4")]  // 默认严格：lue 不归一到 lve（见 SpellingConfigTests）
+	[InlineData("nue", "nue")]
+	[InlineData("XUE", "xue")]    // 声母与韵母比较大小写不敏感
+	[InlineData("Xüe", "xve")]    // 大写 + 显式 ü：先归一到 v 写法，再按大小写不敏感解析
+	[InlineData("lu4", "lu4")]   // u 本身是韵母，不得被改写为 ü
+	[InlineData("nu3", "nu3")]
+	[InlineData("lun2", "lun2")]
+	public void Parse_ShouldNormalizeUmlautSpellings(string input, string expected) {
 		var syl = PinyinParser.Parse(input);
 		Assert.True(syl.IsValid, input);
 		Assert.Equal(expected, syl.Numbered);

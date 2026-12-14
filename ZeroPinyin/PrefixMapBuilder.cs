@@ -323,12 +323,12 @@ public static class PrefixMapBuilder {
 		ArrayPool<ulong>.Shared.Return(endKeys);
 		ArrayPool<ushort>.Shared.Return(endIds);
 
-		var singleCharRanges = new short[256];
-		Array.Fill(singleCharRanges, (short)-1);
+		var singleCharRanges = new int[256];
+		Array.Fill(singleCharRanges, -1);
 		for (var i = 0; i < finalIntKeys.Length; i++) {
 			var k = finalIntKeys[i];
 			if (k < 256) {
-				singleCharRanges[k] = (short)i;
+				singleCharRanges[k] = i;
 			}
 		}
 

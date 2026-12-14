@@ -23,7 +23,7 @@ dotnet add package ZeroPinyin
   * **大小写不敏感**：忽略搜索串的大小写。
   * **音调匹配**：支持附加数字音调精确搜索（如 `yang2mao2` 匹配 `羊毛`），搜索串也支持 Unicode 声调符号（如 `yángmáo`）。
   * **叹词音节**：支持成音节鼻音与 ê 韵母（如 `嗯` ← `n`/`ng`、`呣` ← `m`、`哼` ← `hng`、`欸` ← `ê`）。
-  * **ü 与输入法 v 别名**：`ü` 自动归一为 `v`（`lü` = `lv`）；j/q/x/y 后的 ü 按正词法写作 `u`，故 `xue`/`xüe`/`xve` 等价，`yv` 等同 `yu`。
+  * **ü 写法归一**：`ü` 与 `v` 都只在 n/l 后出现（`nü` = `nv`、`lüe` = `lve`）；j/q/x/y 后与零声母位置按《汉语拼音方案》写作 `u`（`xue`、`ju`、`yue`、`yu`），那里写成 `xve`/`xüe`/`yv` 都不是合法拼写，默认不接受；需要兼容输入法 v 写法时用 `SpellingConfig.Lenient`。l/n 后的 `lue`/`nue` 会与 `lu`/`nu` 的拆读冲突，默认同样不接受。
 * **匹配定位**：`FindFirstIndex` 返回首个匹配的起始位置，`FindFirstMatch` 返回首个匹配的完整区间（无匹配返回 null），`AllMatches` 零分配枚举所有不重叠匹配区间（支持 `foreach`）——均基于 `System.Range`（`FindFirstIndex` 除外），可直接 `text[range]` 零分配切片，便于高亮与跳转。
 * ⚠️ **注意**：由于采用 `ulong` 寄存器作为底层状态机，单次搜索的字符串最大长度被硬性限制为 **63 个字符**，这对于大部分的即时匹配场景已经足够；如需匹配超长文本，建议将搜索串分段后逐段匹配。
 
@@ -66,9 +66,11 @@ bool result7 = matcher.Contains("知识", "zisi");     // True（默认开启模
 // 声调符号与 ü / v 输入
 bool result8 = matcher.Contains("羊毛", "yángmáo"); // True（声调符号自动规范化）
 bool result9 = matcher.Contains("绿", "lü");        // True（ü 自动归一为 v）
-bool result10 = matcher.Contains("学", "xue");      // True（j/q/x/y 后的 üe 写作 ue）
-bool result11 = matcher.Contains("学", "xve");      // True（输入法 v 别名等价于 ue）
-bool result12 = matcher.Contains("玉", "yv");       // True（j/q/x/y 后的 v 等同 u）
+bool result10 = matcher.Contains("学", "xue");      // True（j/q/x/y 后的 üe 按方案写作 ue）
+bool result11 = matcher.Contains("学", "xüe");      // False（j/q/x 后规范写作 u，该处没有 ü）
+bool result12 = matcher.Contains("玉", "yv");       // False（v 不代替省略两点后的 u，见下方配置）
+bool result13 = matcher.Contains("略", "lve");      // True（üe 的键盘 v 写法：v 代替显式 ü）
+bool result14 = matcher.Contains("略", "lue");      // False（默认严格：lue 会与 lu+e 冲突，见下方配置）
 
 // 匹配定位：返回 System.Range，可直接零分配切片
 int index = matcher.FindFirstIndex("一只羊毛", "yangmao"); // 2（首个匹配的起始位置）
@@ -88,7 +90,7 @@ foreach (var range in matcher.AllMatches(text, "yangmao")) {
 
 ### 2. 自定义模糊音配置
 
-如果你需要严谨的匹配（例如关闭平翘舌模糊音）：
+如果你需要严谨的匹配（例如关闭平翘舌模糊音）；`FuzzyConfig` 可以直接传给匹配器，也可以放进 `PinyinConfig` 总配置里：
 
 ```csharp
 var fuzzyOff = new FuzzyConfig { 
@@ -99,9 +101,67 @@ var strictMatcher = new PinyinMatcher(HanziPinyinMap.Default, fuzzyOff);
 
 strictMatcher.Contains("知识", "zhishi"); // True
 strictMatcher.Contains("知识", "zisi");   // False
+
+// 等价写法：作为总配置的一部分（两者行为一致；null 会解析到 PinyinConfig 重载，即默认配置）
+var fullConfig = new PinyinConfig { Fuzzy = fuzzyOff };
+var strictMatcher2 = new PinyinMatcher(HanziPinyinMap.Default, fullConfig);
 ```
 
-### 3. 自定义拼音数据
+### 3. ü 拼写归一配置
+
+《汉语拼音方案》规定：ü 与 j/q/x/y 相拼时省略两点写作 `u`（`xue`、`ju`、`yue`），与 n/l 相拼时两点必须保留（`nǚ`、`lǜe`）。
+键盘上没有 ü 键，惯例用 `v` 代替 **显式书写的 ü**（`nǚ` → `nv`、`lǜe` → `lve`）。
+因此本库默认只做两件事：
+
+* **显式 ü 只在 n/l 后是规范写法**：`nǚ` = `nv`、`lǜe` = `lve`（键盘 v 写法）；j/q/x/y 后与零声母位置按《方案》写作 `u`（`jue`、`xue`、`yue`、`yu`），那里写成 `xüe`/`jü`/`yüè` 不是合法拼音（`yüè` 不存在，只有 `yuè`），默认不接受；
+* **字面 v 只代替显式 ü**：`nv`、`lve` 可用；`xve`、`yv`、`jv` **不等于** `xue`、`yu`、`ju`（这是“v 代替省略两点后的 u”，超出方案写法）。
+
+```csharp
+// PinyinConfig.Default 即以下配置（全部容错关闭）
+var config = new PinyinConfig {
+    Spelling = new SpellingConfig {
+        AcceptVForUmlautAfterJqxy = false, // xve ≠ xue、yv ≠ yu、jv ≠ ju
+        AcceptUeForUmlautAfterLn = false,  // lue/nue ≠ lve/nve（会与 lu+e、nu+e 撞车）
+    }
+};
+var matcher2 = new PinyinMatcher(HanziPinyinMap.Default, config);
+
+matcher2.Contains("学", "xue");  // True（方案写法）
+matcher2.Contains("学", "xüe");  // False（j/q/x 后规范写法是 u，该位置不存在 ü）
+matcher2.Contains("学", "xve");  // False（v 不代替省略两点后的 u）
+matcher2.Contains("略", "lve");  // True（v 代替显式 ü）
+matcher2.Contains("略", "lue");  // False（ue 不等于 üe）
+
+// 需要兼容输入法把 j/q/x/y 后的 ü 打成 v 时：宽松档
+var vLenient = new PinyinMatcher(HanziPinyinMap.Default, new PinyinConfig {
+    Spelling = SpellingConfig.Lenient
+});
+vLenient.Contains("学", "xve"); // True（输入法 v 写法）
+vLenient.Contains("玉", "yv");  // True
+vLenient.Contains("居", "jv");  // True
+vLenient.Contains("宣", "xvan");// True
+
+// 部分输入法还把 üe 打成 ue，需要兼容时单独开启
+var ueLenient = new PinyinMatcher(HanziPinyinMap.Default, new PinyinConfig {
+    Spelling = new SpellingConfig { AcceptUeForUmlautAfterLn = true }
+});
+ueLenient.Contains("略", "lue");   // True
+ueLenient.Contains("略", "lue4");  // True（音调写作尾部数字）
+ueLenient.Contains("路", "lue");   // False（lu 类汉字不会被 lue 命中）
+```
+
+| 输入 | 含义 | 默认 | `SpellingConfig.Lenient` | 开启 `AcceptUeForUmlautAfterLn` |
+|---|---|---|---|---|
+| `xue` / `xu` / `ju` / `yue` | 方案写法（ü 省略两点） | ✓ | ✓ | ✓ |
+| `xüe` / `xü` / `jü` / `yüè` | j/q/x/y 后写了 ü —— 非规范拼写（方案写作 u） | ✗ | ✓ | ✗ |
+| `lve` / `nve` / `nv` / `lv` | v 代替显式 ü | ✓ | ✓ | ✓ |
+| `xve` / `xv` / `jv` / `yv` / `xvan` | v 代替省略两点后的 u（输入法写法） | ✗ | ✓ | ✗ |
+| `lue` / `nue` | ue 代替 üe（输入法写法） | ✗ | ✗ | ✓ |
+
+数据里的显式 ü 也一律写作 `v`（`lüè` → `lve`、`xüe` → `xve`）；字面 `xve`/`jv`/`lue` 只有在对应开关开启时才归一到 `xue`/`ju`/`lve`。
+直接使用 `new PinyinMatcher(数据文本, config)` 可让数据与查询的配置自动保持一致。
+
+### 4. 自定义拼音数据
 
 如果内置拼音数据不满足需求（如需要添加特殊生僻字或自定义发音），可以轻松注入自己的文本：
 

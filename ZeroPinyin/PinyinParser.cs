@@ -37,14 +37,14 @@ public static class PinyinParser {
 	/// <returns>需要规范化时为 true。</returns>
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
 	public static bool IsNormalizableChar(char c) => c is >= '\u00C0' and <= '\u1EFF' && (CombiningTone(c) != 0 || c is
-		'ü' or 'ǖ' or 'ǘ' or 'ǚ' or 'ǜ' or
-		'ā' or 'á' or 'ǎ' or 'à' or
-		'ē' or 'é' or 'ě' or 'è' or
-		'ī' or 'í' or 'ǐ' or 'ì' or
-		'ō' or 'ó' or 'ǒ' or 'ò' or
-		'ū' or 'ú' or 'ǔ' or 'ù' or
-		'ḿ' or 'ń' or 'ň' or 'ǹ' or
-		'ế' or 'ề' or 'ể' or 'ễ' or 'ệ');
+		'ü' or 'ǖ' or 'ǘ' or 'ǚ' or 'ǜ' or 'Ü' or 'Ǖ' or 'Ǘ' or 'Ǚ' or 'Ǜ' or
+		'ā' or 'á' or 'ǎ' or 'à' or 'Ā' or 'Á' or 'Ǎ' or 'À' or
+		'ē' or 'é' or 'ě' or 'è' or 'Ē' or 'É' or 'Ě' or 'È' or
+		'ī' or 'í' or 'ǐ' or 'ì' or 'Ī' or 'Í' or 'Ǐ' or 'Ì' or
+		'ō' or 'ó' or 'ǒ' or 'ò' or 'Ō' or 'Ó' or 'Ǒ' or 'Ò' or
+		'ū' or 'ú' or 'ǔ' or 'ù' or 'Ū' or 'Ú' or 'Ǔ' or 'Ù' or
+		'ḿ' or 'ń' or 'ň' or 'ǹ' or 'Ḿ' or 'Ń' or 'Ň' or 'Ǹ' or
+		'ế' or 'ề' or 'ể' or 'ễ' or 'ệ' or 'Ế' or 'Ề' or 'Ể' or 'Ễ' or 'Ệ');
 
 	/// <summary>组合声调符对应的声调（U+0300 重音符=4、U+0301 锐音符=2、U+0304 长音符=1、U+030C 抑扬符=3）。</summary>
 	/// <param name="c">待判断字符。</param>
@@ -63,7 +63,7 @@ public static class PinyinParser {
 	/// 例如："yáng" → "yang2"，"lüè" → "lve4"，"m̀" → "m4"。
 	/// 组合声调符（如 U+0300、U+0304）只提取声调，不输出字符。
 	/// 注意：本方法为单音节语义（数据解析按音节逐段调用）；多音节串仅保留最后一个音调数字，
-	/// 搜索端多音节精确音调请使用数字音调形式（如 "yang2mao2"），多音节数据解析请用 <see cref="ParseSyllables"/>。
+	/// 搜索端多音节精确音调请使用数字音调形式（如 "yang2mao2"），多音节数据解析请用 <see cref="ParseSyllables(ReadOnlySpan{char}, Span{PinyinSyllable})"/>。
 	/// </summary>
 	/// <param name="input">输入拼音字符串。</param>
 	/// <param name="buf">输出缓冲区，必须足够容纳规范化结果（最多 input 长度 + 1）。</param>
@@ -90,6 +90,17 @@ public static class PinyinParser {
 		}
 
 		return pos;
+	}
+
+	/// <summary>是否存在需要 <see cref="RemoveToneMarks(ReadOnlySpan{char}, Span{char})"/> 归一化的字符。</summary>
+	internal static bool NeedsNormalization(ReadOnlySpan<char> input) {
+		foreach (var c in input) {
+			if (IsNormalizableChar(c)) {
+				return true;
+			}
+		}
+
+		return false;
 	}
 
 	/// <summary>带调字符到（无调字符, 声调）的映射；非带调字符原样返回。</summary>
@@ -129,29 +140,98 @@ public static class PinyinParser {
 		'ể' => ('ê', 3),
 		'ệ' => ('ê', 4),
 		'ễ' => ('ê', 0),
+		// 大写带调形式（大小写不敏感）
+		'Ā' => ('a', 1),
+		'Á' => ('a', 2),
+		'Ǎ' => ('a', 3),
+		'À' => ('a', 4),
+		'Ē' => ('e', 1),
+		'É' => ('e', 2),
+		'Ě' => ('e', 3),
+		'È' => ('e', 4),
+		'Ī' => ('i', 1),
+		'Í' => ('i', 2),
+		'Ǐ' => ('i', 3),
+		'Ì' => ('i', 4),
+		'Ō' => ('o', 1),
+		'Ó' => ('o', 2),
+		'Ǒ' => ('o', 3),
+		'Ò' => ('o', 4),
+		'Ū' => ('u', 1),
+		'Ú' => ('u', 2),
+		'Ǔ' => ('u', 3),
+		'Ù' => ('u', 4),
+		'Ǖ' => ('v', 1),
+		'Ǘ' => ('v', 2),
+		'Ǚ' => ('v', 3),
+		'Ǜ' => ('v', 4),
+		'Ü' => ('v', 0),
+		'Ḿ' => ('m', 2),
+		'Ń' => ('n', 2),
+		'Ň' => ('n', 3),
+		'Ǹ' => ('n', 4),
+		'Ế' => ('ê', 2),
+		'Ề' => ('ê', 4),
+		'Ể' => ('ê', 3),
+		'Ệ' => ('ê', 4),
+		'Ễ' => ('ê', 0),
 		_ => (c, 0)
 	};
 
+	/// <summary>拼写开关快照（避免在逐音节解析时反复解引用配置对象）。</summary>
+	internal readonly record struct SpellingFlags(bool VForUmlautAfterJqxy, bool UeForUmlautAfterLn) {
+		/// <summary>默认开关（v 只代替显式 ü，不接受 l/n 后的 ue 写法）。</summary>
+		public static readonly SpellingFlags Default = new(false, false);
+
+		/// <summary>从配置取开关快照，<paramref name="config"/> 为 null 时使用默认值。</summary>
+		public static SpellingFlags From(SpellingConfig? config) => config is null
+			? Default
+			: new(config.AcceptVForUmlautAfterJqxy, config.AcceptUeForUmlautAfterLn);
+	}
+
 	/// <summary>
 	/// 解析一个拼音字符串（如 "zhong1"、"lüè"、"xue"）为音节；解析失败返回 <see cref="PinyinSyllable.IsValid"/> 为 false 的默认值。
-	/// j/q/x/y 后的 ü 按正词法写作 u，故 "jüe"、"jve" 与 "jue" 解析为同一音节。
+	/// 带调符号或显式 ü 先归一为 ASCII（ü 写作 v）；j/q/x/y 后的 v/ü 是否视同 u 见配置项
+	/// <see cref="SpellingConfig.AcceptVForUmlautAfterJqxy"/>，l/n 后的 ue 是否视同 üe 见
+	/// <see cref="SpellingConfig.AcceptUeForUmlautAfterLn"/>（默认均不接受）。
 	/// </summary>
 	/// <param name="input">拼音字符串（声母 + 韵母，可带尾部数字声调）。</param>
 	/// <returns>解析结果。</returns>
-	public static PinyinSyllable Parse(ReadOnlySpan<char> input) {
+	public static PinyinSyllable Parse(ReadOnlySpan<char> input) => Parse(input, null);
+
+	/// <summary>
+	/// 按指定的拼写归一配置解析一个拼音字符串（如 "zhong1"、"lüè"、"xue"）为音节；
+	/// 解析失败返回 <see cref="PinyinSyllable.IsValid"/> 为 false 的默认值。
+	/// </summary>
+	/// <param name="input">拼音字符串（声母 + 韵母，可带尾部数字声调）。</param>
+	/// <param name="spelling">拼写归一配置，为 null 时使用 <see cref="SpellingConfig.Default"/>。</param>
+	/// <returns>解析结果。</returns>
+	public static PinyinSyllable Parse(ReadOnlySpan<char> input, SpellingConfig? spelling) {
 		if (input.IsEmpty) {
 			return default;
 		}
 
+		// 带调或显式 ü 的写法（如 "lüè"、"xüe"）先归一为 ASCII
+		if (input.Length <= 31 && NeedsNormalization(input)) {
+			Span<char> buf = stackalloc char[32];
+			var normLen = RemoveToneMarks(input, buf);
+			return normLen == 0 ? default : ParsePlainSyllable(buf[..normLen], spelling);
+		}
+
+		return ParsePlainSyllable(input, spelling);
+	}
+
+	/// <summary>解析已归一化的无声调符号拼音串（可带尾部数字音调）。</summary>
+	private static PinyinSyllable ParsePlainSyllable(ReadOnlySpan<char> body, SpellingConfig? spelling) {
 		byte tone = 0;
 		var toneLen = 0;
 
-		if (input.Length > 1 && input[^1] is >= '1' and <= '5') {
-			tone = (byte)(input[^1] - '0');
+		if (body.Length > 1 && body[^1] is >= '1' and <= '5') {
+			tone = (byte)(body[^1] - '0');
 			toneLen = 1;
 		}
 
-		var (ini, fin) = ParsePlain(input[..^toneLen]);
+		var (ini, fin) = ParsePlain(body[..^toneLen], SpellingFlags.From(spelling));
 		return fin == 0 ? default : new(ini, fin, tone);
 	}
 
@@ -163,7 +243,16 @@ public static class PinyinParser {
 	/// <param name="input">原始拼音串（可含声调符号、ü、尾部数字声调）。</param>
 	/// <param name="syllables">输出缓冲区，容量需不小于音节数（建议至少 16）。</param>
 	/// <returns>音节数量；无法完整解析或缓冲区不足时为 0。</returns>
-	public static int ParseSyllables(ReadOnlySpan<char> input, Span<PinyinSyllable> syllables) {
+	public static int ParseSyllables(ReadOnlySpan<char> input, Span<PinyinSyllable> syllables) => ParseSyllables(input, syllables, null);
+
+	/// <summary>
+	/// 按指定的拼写归一配置解析可能由多个音节连写的拼音串，规则同 <see cref="ParseSyllables(ReadOnlySpan{char},Span{PinyinSyllable})"/>。
+	/// </summary>
+	/// <param name="input">原始拼音串（可含声调符号、ü、尾部数字声调）。</param>
+	/// <param name="syllables">输出缓冲区，容量需不小于音节数（建议至少 16）。</param>
+	/// <param name="spelling">拼写归一配置，为 null 时使用 <see cref="SpellingConfig.Default"/>。</param>
+	/// <returns>音节数量；无法完整解析或缓冲区不足时为 0。</returns>
+	public static int ParseSyllables(ReadOnlySpan<char> input, Span<PinyinSyllable> syllables, SpellingConfig? spelling) {
 		Span<char> chars = stackalloc char[32];
 		Span<byte> tones = stackalloc byte[32];
 
@@ -173,7 +262,7 @@ public static class PinyinParser {
 		}
 
 		var count = 0;
-		return TrySplit(chars[..length], tones[..length], 0, syllables, ref count) ? count : 0;
+		return TrySplit(chars[..length], tones[..length], 0, syllables, ref count, SpellingFlags.From(spelling)) ? count : 0;
 	}
 
 	/// <summary>归一化字符并把声调记录到所修饰的字符下标上（<paramref name="tones"/>[i] 为 chars[i] 的声调，0 表示无）。</summary>
@@ -215,7 +304,7 @@ public static class PinyinParser {
 	}
 
 	/// <summary>按最长音节优先递归切分，声调取段内所修饰字符的声调。</summary>
-	static private bool TrySplit(ReadOnlySpan<char> chars, ReadOnlySpan<byte> tones, int start, Span<PinyinSyllable> syllables, ref int count) {
+	static private bool TrySplit(ReadOnlySpan<char> chars, ReadOnlySpan<byte> tones, int start, Span<PinyinSyllable> syllables, ref int count, SpellingFlags flags) {
 		if (start == chars.Length) {
 			return true;
 		}
@@ -241,13 +330,13 @@ public static class PinyinParser {
 				continue;
 			}
 
-			var (ini, fin) = ParsePlain(chars.Slice(start, len));
+			var (ini, fin) = ParsePlain(chars.Slice(start, len), flags);
 			if (fin == 0) {
 				continue;
 			}
 
 			syllables[count++] = new(ini, fin, tone);
-			if (TrySplit(chars, tones, start + len, syllables, ref count)) {
+			if (TrySplit(chars, tones, start + len, syllables, ref count, flags)) {
 				return true;
 			}
 
@@ -257,32 +346,53 @@ public static class PinyinParser {
 		return false;
 	}
 
+	/// <summary>
+	/// 把韵母归一为韵母表的写法（ü 在表中均写作 v）：j/q/x/y 后的 v 写作 u（xve → xue）；
+	/// l/n 后的 ue 视作 üe（lue → lve，需开启配置）。无需归一时返回原 span，否则写入 <paramref name="buf"/>。
+	/// </summary>
+	[MethodImpl(MethodImplOptions.AggressiveInlining)]
+	static private ReadOnlySpan<char> CanonicalFinal(char ini0, ReadOnlySpan<char> fin, Span<char> buf, SpellingFlags flags) {
+		if (fin.IsEmpty || fin.Length > buf.Length) {
+			return fin;
+		}
+
+		// 输入法写法：j/q/x/y 后的 v → u（xve = xue）；l/n 后的 ue → ve（lue = lve）
+		var umlautAsU = flags.VForUmlautAfterJqxy && fin[0] is 'v' or 'V' && IsUmlautInitial(ini0);
+		var umlautAsVe = flags.UeForUmlautAfterLn && fin.Length == 2 && fin[0] is 'u' or 'U' && fin[1] is 'e' or 'E'
+			&& ini0 is 'l' or 'L' or 'n' or 'N';
+
+		if (!umlautAsU && !umlautAsVe) {
+			return fin;
+		}
+
+		fin.CopyTo(buf);
+		buf[0] = umlautAsU ? 'u' : 'v';
+		return buf[..fin.Length];
+	}
+
 	/// <summary>解析无声调音节（声母 + 韵母），返回声母与韵母下标（韵母为 0 表示失败）。</summary>
-	static private (byte Ini, byte Fin) ParsePlain(ReadOnlySpan<char> syl) {
+	static private (byte Ini, byte Fin) ParsePlain(ReadOnlySpan<char> syl, SpellingFlags flags) {
+		Span<char> buffer = stackalloc char[8];
+
 		for (var i = 0; i < InitList.Length; i++) {
 			var ini = InitList[i];
-			if (syl.StartsWith(ini, StringComparison.OrdinalIgnoreCase)) {
-				var finalSpan = syl[ini.Length..];
-
-				// j/q/x/y 后的 ü 按正词法写作 u，故数据里的 xüe/xve 形式归一为 ue 与 xue 同键。
-				var umlautAsU = finalSpan.Length > 0 && finalSpan[0] is 'v' or 'V' && IsUmlautInitial(ini[0]);
-
-				for (var j = 0; j < FinalList.Length; j++) {
-					var fin = FinalList[j];
-					var hit = umlautAsU
-						? fin.Length == finalSpan.Length && fin[0] == 'u' && finalSpan[1..].SequenceEqual(fin.AsSpan(1))
-						: finalSpan.SequenceEqual(fin);
-					if (hit) {
-						return ((byte)(i + 1), (byte)(j + 1));
-					}
-				}
-
-				break;
+			if (!syl.StartsWith(ini, StringComparison.OrdinalIgnoreCase)) {
+				continue;
 			}
+
+			// ü 写法归一：j/q/x/y 后的 v → u，l/n 后的 ue → ve（均需配置开启）
+			var finalSpan = CanonicalFinal(ini[0], syl[ini.Length..], buffer, flags);
+			for (var j = 0; j < FinalList.Length; j++) {
+				if (finalSpan.Equals(FinalList[j], StringComparison.OrdinalIgnoreCase)) {
+					return ((byte)(i + 1), (byte)(j + 1));
+				}
+			}
+
+			break;
 		}
 
 		for (var j = 0; j < FinalList.Length; j++) {
-			if (syl.SequenceEqual(FinalList[j])) {
+			if (syl.Equals(FinalList[j], StringComparison.OrdinalIgnoreCase)) {
 				return (0, (byte)(j + 1));
 			}
 		}
